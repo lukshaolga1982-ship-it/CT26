@@ -334,7 +334,36 @@ function optionsFor(q){return state.optionOrder[q.id]||q.options||[]}
 async function launchTest(variant){state.test=variant;state.index=0;state.answers={};state.revisionErrors=new Set();state.revisionComments={};state.optionOrder=createOptionOrder(variant);state.attemptId=null;resetAttemptClock();if(state.user?.role==='student'){try{const number=nextAttemptNumber(state.user.uid,variant.id),attempt=await addDoc(collection(db,"attempts"),{studentId:state.user.uid,teacherId:state.user.createdBy,testId:variant.id,year:variant.year||'Авторский',variantNumber:variant.number||variant.title,testTitle:variant.title||'',status:"in-progress",reviewStatus:"draft",attemptNumber:number,questionsSnapshot:variant.questions.map(q=>questionWithoutKey(q)),answersSnapshot:{},elapsedSeconds:0,startedAt:serverTimestamp(),createdAt:serverTimestamp()});state.attemptId=attempt.id}catch(error){console.error(error);toast('Не удалось начать тест. Проверьте профиль ученика и правила Firestore.');return}}state.view='test';render()}
 async function startTest(year,number){const base=TEST_DATA.variants.find(v=>v.year===year&&v.number===number&&v.status==='ready'),variant=base?effectiveBuiltInTest(base):null;if(!variant){toast('Этот вариант ещё переносится в интерактивный формат');return}await launchTest(variant)}
 async function startCustomTest(testId){let variant=state.customTests.find(v=>v.id===testId);if(!variant)return toast('Тест не найден');if(state.user.role!=='teacher'&&!studentCanAccessCustomTest(variant))return toast('Доступ к тесту закрыт');if(state.user.role==='teacher'){try{const keySnap=await getDoc(doc(db,"answerKeys",testId)),keys=keySnap.data()?.answers||{};variant={...variant,questions:variant.questions.map(q=>({...q,accepted:keys[q.id]||[]}))}}catch(error){console.error(error)}}else{const keys=variant.gradingAnswers||{};variant={...variant,questions:variant.questions.map(q=>({...q,accepted:keys[q.id]||[]}))}}await launchTest(variant)}
-function renderTest(){const q=state.test.questions[state.index];const pdf=`${state.test.sourceUrl}#page=${state.test.pageStart}&view=FitH`;app.innerHTML=shell(`<div class="source-test-layout"><section class="source-panel card"><div class="card-head"><div><h3>Оригинальный сборник · страницы ${state.test.pages}</h3><p>Найдите задание ${q.id} и внесите ответ справа.</p></div><a class="secondary" href="${pdf}" target="_blank" rel="noopener">Открыть отдельно ↗</a></div><object class="source-pdf" data="${pdf}" type="application/pdf"><div class="pdf-fallback"><p>Встроенный просмотр PDF недоступен в этом браузере.</p><a class="primary" href="${pdf}" target="_blank" rel="noopener">Открыть сборник</a></div></object></section><aside class="answer-panel"><div class="card question-card"><div class="card-head"><span class="question-id">${q.id}</span><span class="status">${q.block}</span></div><h2>${q.prompt}</h2>${questionBody(q)}<div class="test-nav"><button class="ghost" id="prev" ${state.index===0?'disabled':''}>← Назад</button><button class="primary" id="next">${state.index===state.test.questions.length-1?'Завершить':'Далее →'}</button></div></div><div class="card answer-map"><div class="card-head"><h3>Бланк ответов</h3><span><span class="timer" id="timer">120:00</span><small style="display:block;text-align:right">Затрачено: <span id="elapsedTimer">0 мин 00 сек</span></small></span></div><div class="q-grid">${state.test.questions.map((x,i)=>`<button class="q-btn ${isQuestionAnswered(x)?'answered':''} ${i===state.index?'current':''}" data-q="${i}">${x.id}</button>`).join('')}</div><div class="progress"><i style="width:${Math.round(answeredTaskCount()/totalTaskCount()*100)}%"></i></div><p class="autosave-note">Заполнено ${answeredTaskCount()} из ${totalTaskCount()}. Ответы сохраняются во время работы.</p></div></aside></div>`,'Тестирование',`${state.test.year} · Вариант ${state.test.number}`);bindCommon();bindQuestionInputs(q);document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{saveText(q);state.index=+b.dataset.q;renderTest()});$('#prev').onclick=()=>{saveText(q);if(state.index>0)state.index--;renderTest()};$('#next').onclick=()=>{saveText(q);if(state.index<state.test.questions.length-1){state.index++;renderTest()}else confirmFinish()};startTimer()}
+function renderTest(){
+  const q=state.test.questions[state.index];
+  const isReadingGroup=/^A15[–-]A18$/.test(q.block||'');
+  const readingQuestions=isReadingGroup?state.test.questions.filter(x=>/^A15[–-]A18$/.test(x.block||'')):[];
+  const groupStart=isReadingGroup?state.test.questions.findIndex(x=>/^A15[–-]A18$/.test(x.block||'')):state.index;
+  const groupEnd=isReadingGroup?groupStart+readingQuestions.length-1:state.index;
+  const previousIndex=groupStart-1;
+  const nextIndex=groupEnd+1;
+  const pdf=`${state.test.sourceUrl}#page=${state.test.pageStart}&view=FitH`;
+  const taskHeading=isReadingGroup?'Текст и задания A15–A18':q.prompt;
+  const taskBody=isReadingGroup?readingGroupBody(readingQuestions):questionBody(q);
+  const sourceHint=isReadingGroup?'Найдите в сборнике общий текст и задания A15–A18.':'Найдите задание '+q.id+' и внесите ответ справа.';
+  app.innerHTML=shell(`<div class="source-test-layout"><section class="source-panel card"><div class="card-head"><div><h3>Оригинальный сборник · страницы ${state.test.pages}</h3><p>${sourceHint}</p></div><a class="secondary" href="${pdf}" target="_blank" rel="noopener">Открыть отдельно ↗</a></div><object class="source-pdf" data="${pdf}" type="application/pdf"><div class="pdf-fallback"><p>Встроенный просмотр PDF недоступен в этом браузере.</p><a class="primary" href="${pdf}" target="_blank" rel="noopener">Открыть сборник</a></div></object></section><aside class="answer-panel"><div class="card question-card ${isReadingGroup?'reading-group-card':''}"><div class="card-head"><span class="question-id">${isReadingGroup?'A15–A18':q.id}</span><span class="status">${q.block}</span></div>${isReadingGroup?`<h2>${taskHeading}</h2>`:`<h2>${escapeAttr(taskHeading)}</h2>`}${taskBody}<div class="test-nav"><button class="ghost" id="prev" ${previousIndex<0?'disabled':''}>← Назад</button><button class="primary" id="next">${nextIndex>=state.test.questions.length?'Завершить':'Далее →'}</button></div></div><div class="card answer-map"><div class="card-head"><h3>Бланк ответов</h3><span><span class="timer" id="timer">120:00</span><small style="display:block;text-align:right">Затрачено: <span id="elapsedTimer">0 мин 00 сек</span></small></span></div><div class="q-grid">${state.test.questions.map((x,i)=>`<button class="q-btn ${isQuestionAnswered(x)?'answered':''} ${i===state.index?'current':''}" data-q="${i}">${x.id}</button>`).join('')}</div><div class="progress"><i style="width:${Math.round(answeredTaskCount()/totalTaskCount()*100)}%"></i></div><p class="autosave-note">Заполнено ${answeredTaskCount()} из ${totalTaskCount()}. Ответы сохраняются во время работы.</p></div></aside></div>`,'Тестирование',`${state.test.year} · Вариант ${state.test.number}`);
+  bindCommon();
+  if(isReadingGroup)bindReadingGroupInputs();else bindQuestionInputs(q);
+  document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{saveText(q);state.index=+b.dataset.q;renderTest()});
+  $('#prev').onclick=()=>{saveText(q);if(previousIndex>=0){state.index=previousIndex;renderTest()}};
+  $('#next').onclick=()=>{saveText(q);if(nextIndex<state.test.questions.length){state.index=nextIndex;renderTest()}else confirmFinish()};
+  startTimer();
+}
+function readingGroupBody(items){
+  const passage=items.find(q=>q.context)?.context||'';
+  return `<div class="shared-reading-group"><section class="shared-reading-passage"><div class="shared-reading-label">Один текст для четырёх вопросов</div><div class="context">${passage}</div></section><div class="shared-reading-questions">${items.map(q=>`<article class="reading-question ${state.test.questions[state.index]?.id===q.id?'current-reading-question':''}"><div class="reading-question-title"><span class="question-id">${q.id}</span><h3>${escapeAttr(q.prompt||'Выберите правильный ответ.')}</h3></div><div class="options">${optionsFor(q).map((o,i)=>`<button class="option ${state.answers[q.id]===o?'selected':''}" data-reading-question="${escapeAttr(q.id)}" data-reading-answer="${escapeAttr(o)}"><b>${String.fromCharCode(65+i)}</b>${escapeAttr(o)}</button>`).join('')}</div></article>`).join('')}</div></div>`;
+}
+function bindReadingGroupInputs(){
+  document.querySelectorAll('[data-reading-question]').forEach(button=>button.onclick=()=>{
+    state.answers[button.dataset.readingQuestion]=button.dataset.readingAnswer;
+    persistProgress();renderTest();
+  });
+}
 function questionBody(q){if(q.type==='choice')return `<div class="context">${q.context}</div><div class="options">${optionsFor(q).map((o,i)=>`<button class="option ${state.answers[q.id]===o?'selected':''}" data-answer="${escapeAttr(o)}"><b>${String.fromCharCode(65+i)}</b>${o}</button>`).join('')}</div>`;if(q.type==='inline-choice')return `<div class="inline-task">${q.before}<select class="inline-select" id="inlineSelect"><option value="">выберите…</option>${optionsFor(q).map(o=>`<option ${state.answers[q.id]===o?'selected':''}>${o}</option>`).join('')}</select>${q.after}</div>`;if(q.type==='group-input')return `<div class="group-tasks">${q.items.map((item,i)=>`<div class="group-row"><b>${i+1}.</b><span>${item.before}<input class="inline-input" data-item="${item.id}" value="${escapeAttr(state.answers[item.id]||'')}" autocomplete="off" aria-label="Ответ ${item.id}">${item.after}</span></div>`).join('')}</div>`;return `<div class="context">${q.context}</div><input class="answer-input" id="textAnswer" value="${escapeAttr(state.answers[q.id]||'')}" placeholder="Введите ответ" autocomplete="off">`}
 function bindQuestionInputs(q){document.querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>{state.answers[q.id]=b.dataset.answer;persistProgress();renderTest()});$('#inlineSelect')?.addEventListener('change',e=>{state.answers[q.id]=e.target.value;persistProgress();renderTest()});$('#textAnswer')?.addEventListener('input',e=>{state.answers[q.id]=e.target.value;persistProgress()});document.querySelectorAll('[data-item]').forEach(i=>i.addEventListener('input',e=>{state.answers[e.target.dataset.item]=e.target.value;persistProgress()}))}
 function totalTaskCount(){return state.test.questions.reduce((n,q)=>n+(q.items?.length||1),0)}
@@ -410,19 +439,30 @@ async function toggleTestAccess(testId){
 // The teacher's import-ready Word files include explicit "КЛЮЧ A1: 2" lines.
 // A numeric key in part A is an option number; the saved key must be its text.
 function parseImportedTasks(raw){
-  // Import paragraphs may contain inline options, tabs, or one option per line.
   const lines=raw.replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean);
-  const questions=[];let current=null;let section='A';const importedKeys=new Map();
+  const questions=[];
+  let current=null,section='A',readingPassage='',capturingReadingPassage=false;
+  const importedKeys=new Map();
   const questionStart=/^([ABАВБ])\s*(\d{1,2})\s*[.)]\s*(.*)$/i;
+  const bareReadingId=/^A(15|16|17|18)$/i;
+  const readingBlockHeading=/^(?:\d+[.)]\s*)?A15\s*[–-]\s*A18(?:[.)]|\s)/i;
   const optionStart=/(^|\s)([1-5])\s*[).]\s*/g;
+
+  function makeQuestion(id,sec,promptText=''){
+    const q={id,section:sec,block:sec,type:sec==='A'?'choice':'input',
+      prompt:sec==='A'?'Выберите один правильный ответ.':'Запишите краткий ответ.',
+      context:sec==='A'&&/^A(?:15|16|17|18)$/.test(id)?readingPassage:'',
+      options:[],accepted:[],points:sec==='A'?1:2};
+    if(promptText)appendLine(q,promptText);
+    return q;
+  }
   function appendLine(q,line){
-    // Reading passage: paragraph numbers (§ 1, § 2...) are never answer options.
-    // Our import-ready Word files encode passage line breaks as literal \n.
-    if(q.section==='A' && /^A(?:15|16|17|18)$/.test(q.id) && /^Текст к заданиям\s*A15\s*[–-]\s*A18\s*:/i.test(line)){
+    // Import-ready DOCX files may repeat this marker before the shared passage.
+    if(q.section==='A' && /^A(?:15|16|17|18)$/.test(q.id) &&
+       /^Текст к заданиям\s*A15\s*[–-]\s*A18\s*:/i.test(line)){
       q.context+=(q.context?'\n':'')+line.replace(/\\n/g,'\n');
       return;
     }
-    // Option 1 may be preceded by a short label, but options must be numbered in sequence.
     if(q.section==='A'){
       const hits=[...line.matchAll(optionStart)].map(m=>({index:m.index+(m[1]?.length||0),end:m.index+m[0].length,n:+m[2]}));
       const first=hits.findIndex(h=>h.n===1);
@@ -431,7 +471,8 @@ function parseImportedTasks(raw){
         const valid=options.every((h,i)=>h.n===i+1);
         if(valid && options.length>=2){
           const prefix=line.slice(0,options[0].index).trim();
-          if(prefix && !/^(?:варианты(?:\s+ответа)?|answers|options)\s*:?$/i.test(prefix))q.context+=(q.context?'\n':'')+prefix;
+          if(prefix && !/^(?:варианты(?:\s+ответа)?|answers|options)\s*:?$/i.test(prefix))
+            q.context+=(q.context?'\n':'')+prefix;
           options.forEach((h,i)=>{
             const value=line.slice(h.end,i+1<options.length?options[i+1].index:line.length).trim();
             if(value)q.options.push(value);
@@ -439,29 +480,67 @@ function parseImportedTasks(raw){
           q.type='choice';return;
         }
       }
-      // Handles Word layouts where each answer is a separate paragraph.
       const single=line.match(/^([1-5])\s*[).]\s*(\S.*)$/);
-      if(single && +single[1]===q.options.length+1){q.options.push(single[2].trim());q.type='choice';return;}
+      if(single && +single[1]===q.options.length+1){
+        q.options.push(single[2].trim());q.type='choice';return;
+      }
     }
     q.context+=(q.context?'\n':'')+line;
   }
+
   for(const line of lines){
     const key=line.match(/^КЛЮЧ\s*([ABАВБ])\s*(\d{1,2})\s*[:：-]\s*(.+)$/i);
     if(key){
       const prefix=/[BВБ]/i.test(key[1])?'B':'A';
       importedKeys.set(prefix+Number(key[2]),key[3].trim());
-      continue; // A key is metadata, not part of the following question.
+      continue;
     }
     if(/^Часть\s*[BВБ]\b/i.test(line))section='B';
+
+    // Some Word files put one shared reading passage before the four numbered questions.
+    if(readingBlockHeading.test(line)){
+      if(current){questions.push(current);current=null;}
+      readingPassage='';capturingReadingPassage=true;section='A';
+      continue;
+    }
+    if(capturingReadingPassage){
+      if(/^Прочитайте текст(?:[.!?]|\s|$)/i.test(line))continue;
+      const bareId=line.match(bareReadingId);
+      const numbered=line.match(questionStart);
+      if(bareId){
+        current=makeQuestion('A'+bareId[1],'A');
+        current.block='A15–A18';
+        capturingReadingPassage=false;
+        continue;
+      }
+      if(numbered && /^[AА]$/i.test(numbered[1]) && /^1[5-8]$/.test(numbered[2])){
+        current=makeQuestion('A'+numbered[2],'A',numbered[3]);
+        current.block='A15–A18';
+        capturingReadingPassage=false;
+        continue;
+      }
+      readingPassage+=(readingPassage?'\n':'')+line;
+      continue;
+    }
+
+    const bareId=line.match(bareReadingId);
+    if(bareId){
+      if(current)questions.push(current);
+      section='A';
+      current=makeQuestion('A'+bareId[1],'A');
+      current.block='A15–A18';
+      continue;
+    }
+
     const m=line.match(questionStart);
     if(m){
       if(current)questions.push(current);
       section=/[BВБ]/i.test(m[1])?'B':'A';
-      current={id:section+m[2],section,block:section,type:section==='A'?'choice':'input',prompt:section==='A'?'Выберите один правильный ответ.':'Запишите краткий ответ.',context:'',options:[],accepted:[],points:section==='A'?1:2};
-      if(m[3])appendLine(current,m[3]);
+      current=makeQuestion(section+Number(m[2]),section,m[3]);
     }else if(current)appendLine(current,line);
   }
   if(current)questions.push(current);
+
   for(const q of questions){
     const rawKey=importedKeys.get(q.id);
     if(!rawKey)continue;
@@ -470,38 +549,35 @@ function parseImportedTasks(raw){
       const answer=Number.isInteger(optionNumber)&&optionNumber>=1&&optionNumber<=q.options.length
         ?q.options[optionNumber-1]:q.options.find(o=>o.toLowerCase()===rawKey.toLowerCase());
       if(answer!==undefined)q.accepted=[answer];
-    }else{
-      q.accepted=[rawKey];
-    }
+    }else q.accepted=[rawKey];
     if(q.accepted.length)q.answer=q.accepted[0];
   }
-  // Reading comprehension only (A15–A18 in the provided RT documents):
-  // The DOCX stores the reading passage, then a newline and the question.
-  // Keep that question in the instruction (prompt), the passage in the task text
-  // (context), and the numbered choices in options. Leave ALL other tasks intact.
-  for(const q of questions){
-    if(q.section!=='A'||!/^A(?:15|16|17|18)$/.test(q.id))continue;
-    if(!/^Текст к заданиям\s*A15\s*[–-]\s*A18\s*:/i.test(q.context))continue;
+
+  // Normalize all supported A15–A18 layouts into four questions sharing one passage:
+  // (1) one passage before bare A15/A16/A17/A18 labels; or
+  // (2) a passage repeated under "Текст к заданиям A15–A18:" in each question.
+  const readingItems=questions.filter(q=>q.section==='A' && /^A(?:15|16|17|18)$/.test(q.id));
+  for(const q of readingItems){
     const parts=q.context.split('\n').map(p=>p.trim()).filter(Boolean);
-    if(parts.length<3)continue;
-    const question=parts.pop();
-    if(!/[?…]|\.\.\.$/.test(question))continue;
-    q.prompt=question;
-    q.context=parts.join('\n').replace(/^Текст к заданиям\s*A15\s*[–-]\s*A18\s*:\s*/i,'').trim();
+    if(parts[0] && /^Текст к заданиям\s*A15\s*[–-]\s*A18\s*:/i.test(parts[0]))parts.shift();
+    if(parts.length && /[?…]\s*$/.test(parts[parts.length-1])){
+      q.prompt=parts.pop();
+    }
+    q.context=parts.join('\n').trim();
     q.block='A15–A18';
   }
-  // B9–B18: a single continuous extra-word passage shared by all ten tasks.
-  // Repeat the ENTIRE text in the task-text field for every item, preserving
-  // original line numbers so pupils can locate the line they must check.
+  const sharedPassage=readingItems.find(q=>q.context)?.context||readingPassage;
+  if(sharedPassage){
+    for(const q of readingItems)if(!q.context)q.context=sharedPassage;
+  }
+
+  // B9–B18 share one continuous extra-word passage.
   const extraWordItems=questions.filter(q=>q.section==='B' && /^B(?:9|1[0-8])$/.test(q.id));
   if(extraWordItems.length===10){
     const fullPassage=extraWordItems.map(q=>`${q.id}. ${q.context.trim()}`).join('\n');
     for(const q of extraWordItems){
       q.prompt=`Найдите одно лишнее слово в строке ${q.id}.`;
-      q.context=fullPassage;
-      q.block='B9–B18';
-      q.type='input';
-      q.options=[];
+      q.context=fullPassage;q.block='B9–B18';q.type='input';q.options=[];
     }
   }
   return questions;
