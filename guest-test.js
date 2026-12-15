@@ -6,15 +6,34 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const id=new URL(location.href).searchParams.get('id');let share,identity,attemptId,submitted=false,unsub=()=>{};
 function msg(t,error=false){status.textContent=t;status.className=error?'error':'muted'}
 function field(id,text){return `<label class="field"><span>${text}</span><input id="${id}" maxlength="100" required></label>`}
-function questionUI(q){const body=esc(q.context||[q.before,q.after].filter(Boolean).join(' ... ')||q.prompt||'');const name=`q_${q.id}`;const options=Array.isArray(q.options)?q.options:[];
-const control=(q.type==='choice'||q.type==='inline-choice')&&options.length?options.map(o=>`<label class="option"><input type="radio" name="${esc(name)}" value="${esc(o)}"><span>${esc(o)}</span></label>`).join(''):q.type==='group-input'&&Array.isArray(q.items)?q.items.map(it=>`<label class="field"><span>${esc(it.before||it.id||'Ответ')} ${esc(it.after||'')}</span><input data-answer="${esc(it.id)}" maxlength="200"></label>`).join(''):`<input data-answer="${esc(q.id)}" aria-label="Ответ ${esc(q.id)}" maxlength="200" placeholder="Введите ответ">`;
-return `<div class="question" data-question="${esc(q.id)}"><strong>${esc(q.id)}. ${esc(q.prompt||q.block||'Задание')}</strong><div class="question-text">${body}</div>${control}</div>`}
+function questionUI(q,includeContext=true){
+ const body=includeContext?esc(q.context||[q.before,q.after].filter(Boolean).join(' ... ')||q.prompt||''):'';
+ const name=`q_${q.id}`,options=Array.isArray(q.options)?q.options:[];
+ const control=(q.type==='choice'||q.type==='inline-choice')&&options.length
+  ?options.map(o=>`<label class="option"><input type="radio" name="${esc(name)}" value="${esc(o)}"><span>${esc(o)}</span></label>`).join('')
+  :q.type==='group-input'&&Array.isArray(q.items)
+   ?q.items.map(it=>`<label class="field"><span>${esc(it.before||it.id||'Ответ')} ${esc(it.after||'')}</span><input data-answer="${esc(it.id)}" maxlength="200"></label>`).join('')
+   :`<input data-answer="${esc(q.id)}" aria-label="Ответ ${esc(q.id)}" maxlength="200" placeholder="Введите ответ">`;
+ return `<div class="question" data-question="${esc(q.id)}"><strong>${esc(q.id)}. ${esc(q.prompt||q.block||'Задание')}</strong>${body?`<div class="question-text">${body}</div>`:''}${control}</div>`;
+}
+function questionListUI(questions){
+ const group=questions.filter(q=>/^A15[–-]A18$/.test(q.block||''));
+ if(group.length!==4)return questions.map(q=>questionUI(q)).join('');
+ const passage=group.find(q=>q.context)?.context||'';
+ let rendered=false;
+ return questions.map(q=>{
+  if(!/^A15[–-]A18$/.test(q.block||''))return questionUI(q);
+  if(rendered)return '';
+  rendered=true;
+  return `<section class="shared-reading"><div class="shared-reading-heading">Общий текст для заданий A15–A18</div><div class="shared-reading-passage">${esc(passage)}</div><div class="shared-reading-questions">${group.map(item=>questionUI(item,false)).join('')}</div></section>`;
+ }).join('');
+}
 function showStart(){root.innerHTML=`<section class="panel"><h1>${esc(share.title)}</h1><p class="muted">${share.questions.length} заданий · ${Number(share.timeLimit)||120} минут</p><p>Укажите имя для учителя. Для выполнения не нужен логин или пароль.</p><form id="startForm">${field('studentName','Имя и фамилия')}${field('studentGroup','Класс / группа (можно оставить пустым)')}<button class="primary">Начать тест</button></form></section>`;
 root.querySelector('#studentGroup').required=false;
 root.querySelector('#startForm').onsubmit=async e=>{e.preventDefault();const studentName=root.querySelector('#studentName').value.trim(),group=root.querySelector('#studentGroup').value.trim();if(studentName.length<2)return msg('Введите имя и фамилию',true);const start=root.querySelector('button');start.disabled=true;attemptId=`${id}_${identity.uid}`;
 try{const ref=doc(db,'guestAttempts',attemptId),old=await getDoc(ref);if(old.exists()){showAlreadySubmitted();return}
 await setDoc(ref,{shareId:id,teacherId:share.teacherId,guestUid:identity.uid,studentName:studentName.slice(0,100),group:group.slice(0,100),status:'started',createdAt:serverTimestamp()});showTest()}catch(err){console.error(err);msg('Не удалось начать тест: '+(err.code||err.message),true);start.disabled=false}}}
-function showTest(){root.innerHTML=`<section class="panel"><div class="head"><div><h1>${esc(share.title)}</h1><p class="muted">Имя: ${esc(identity.displayName||'Гость')}</p></div><span id="timer" class="brand">—</span></div><div class="notice">Выполните тест и нажмите «Отправить». Время ограничено, ответы после отправки изменить нельзя.</div><form id="testForm">${share.questions.map(questionUI).join('')}<button class="primary" id="submit">Отправить работу</button></form></section>`;
+function showTest(){root.innerHTML=`<section class="panel"><div class="head"><div><h1>${esc(share.title)}</h1><p class="muted">Имя: ${esc(identity.displayName||'Гость')}</p></div><span id="timer" class="brand">—</span></div><div class="notice">Выполните тест и нажмите «Отправить». Время ограничено, ответы после отправки изменить нельзя.</div><form id="testForm">${questionListUI(share.questions)}<button class="primary" id="submit">Отправить работу</button></form></section>`;
 let seconds=(Number(share.timeLimit)||120)*60;const paint=()=>{const timer=document.querySelector('#timer');if(timer)timer.textContent=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`};paint();const clock=setInterval(()=>{seconds=Math.max(seconds-1,0);paint();if(!seconds){clearInterval(clock);submit()}},1000);
 root.querySelector('#testForm').onsubmit=e=>{e.preventDefault();if(!confirm('Отправить работу? Изменить ответы после отправки нельзя.'))return;clearInterval(clock);submit()};async function submit(){if(submitted)return;submitted=true;const button=root.querySelector('#submit');if(button)button.disabled=true;const answers={};for(const q of share.questions){if(q.type==='group-input'&&Array.isArray(q.items)){for(const it of q.items)answers[it.id]=root.querySelector(`[data-answer="${CSS.escape(it.id)}"]`)?.value.trim()||''}else if((q.type==='choice'||q.type==='inline-choice')&&q.options?.length){answers[q.id]=root.querySelector(`input[name="${CSS.escape('q_'+q.id)}"]:checked`)?.value||''}else answers[q.id]=root.querySelector(`[data-answer="${CSS.escape(q.id)}"]`)?.value.trim()||''}
 try{await setDoc(doc(db,'guestAttempts',attemptId),{answers,status:'submitted',submittedAt:serverTimestamp(),elapsedSeconds:(Number(share.timeLimit)||120)*60-seconds},{merge:true});showAlreadySubmitted()}catch(err){submitted=false;console.error(err);msg('Не удалось отправить работу: '+(err.code||err.message),true);if(button)button.disabled=false}}}
