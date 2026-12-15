@@ -15,7 +15,37 @@ root.querySelectorAll('[data-save-settings]').forEach(b=>b.onclick=()=>saveSetti
 root.querySelectorAll('[data-grade]').forEach(b=>b.onclick=()=>gradeAttempt(b.dataset.grade));}
 function linkCard(l){const url=new URL(`guest-test.html?id=${l.id}`,location.href).href;return `<article class="panel"><div class="row"><strong>${esc(l.title)}</strong><span class="muted">${l.enabled?'Ссылка открыта':'Ссылка закрыта'}</span></div><input readonly value="${esc(url)}" aria-label="Ссылка"><div class="row"><button data-copy="${esc(l.id)}">Копировать</button><button data-disable="${esc(l.id)}">${l.enabled?'Закрыть ссылку':'Открыть ссылку'}</button></div><div class="row" data-settings="${esc(l.id)}">${settingsForm(l)}</div><button data-save-settings="${esc(l.id)}">Сохранить настройки показа</button></article>`}
 function attemptCard(a){const l=links.find(x=>x.id===a.shareId),f=feedback.get(a.id);return `<article class="panel"><div class="row"><strong>${esc(a.studentName)}</strong><span>${esc(l?.title||'Тест')}</span><span class="muted">${Math.round((a.elapsedSeconds||0)/60)} мин</span><strong>${f?'Проверено':'На проверке'}</strong>${f?.testScore!==null&&f?.testScore!==undefined?`<strong>${f.testScore}/100</strong>`:''}</div><p class="muted mini">${esc(a.group||'')} · ${a.submittedAt?.toDate?.().toLocaleString('ru-RU')||'Без даты'}</p><button data-grade="${esc(a.id)}">Проверить и опубликовать результат</button></article>`}
-async function createLink(e){e.preventDefault();const t=tests.find(t=>t.id===root.querySelector('#testId').value);if(!t)return;const keys=await getDoc(doc(db,'answerKeys',t.id));if(!keys.exists()){notify('У теста отсутствует документ answerKeys. Сначала сохраните ключи в обычном редакторе.',true);return}const id=Array.from(crypto.getRandomValues(new Uint8Array(18)),x=>x.toString(16).padStart(2,'0')).join('');const form=e.currentTarget;const settings=readSettings(form);try{await setDoc(doc(db,'guestLinks',id),{teacherId:uid,testId:t.id,title:t.title,questions:t.questions.map(safeQ),timeLimit:Math.max(1,Number(t.timeLimit)||120),enabled:true,...settings,createdAt:serverTimestamp()});notify('Ссылка создана');await refresh()}catch(err){console.error(err);notify('Ошибка создания: '+(err.code||err.message),true)}}
+async function createLink(e){
+  e.preventDefault();
+  const form=e.currentTarget; // Capture the element before the first await.
+  const button=form.querySelector('button[type="submit"], button.primary');
+  const t=tests.find(test=>test.id===form.querySelector('#testId')?.value);
+  if(!t){notify('Сначала выберите тест из списка.',true);return;}
+  if(button)button.disabled=true;
+  try{
+    const keySnap=await getDoc(doc(db,'answerKeys',t.id));
+    const keys=keySnap.exists()?(keySnap.data().answers||{}):{};
+    const missing=(t.questions||[]).filter(q=>!Array.isArray(keys[q.id])||!keys[q.id].length).map(q=>q.id);
+    if(missing.length){
+      notify('Не найдены ключи для '+missing.length+' заданий ('+missing.slice(0,5).join(', ')+'). Откройте тест в редакторе и сохраните правильные ответы.',true);
+      return;
+    }
+    const settings=readSettings(form);
+    // Firestore guestAttempts rules require a UUID-formatted share identifier.
+    const id=crypto.randomUUID();
+    await setDoc(doc(db,'guestLinks',id),{
+      teacherId:uid,testId:t.id,title:t.title,
+      questions:t.questions.map(safeQ),
+      timeLimit:Math.max(1,Number(t.timeLimit)||120),
+      enabled:true,...settings,createdAt:serverTimestamp()
+    });
+    await refresh();
+    notify('Ссылка создана. Скопируйте её в списке ниже.');
+  }catch(err){
+    console.error('Создание гостевой ссылки:',err);
+    notify('Не удалось создать ссылку: '+(err.code||err.message||'неизвестная ошибка'),true);
+  }finally{if(button?.isConnected)button.disabled=false;}
+}
 function readSettings(el){return {scoreVisible:el.querySelector('[name=score]').value==='yes',answersVisible:el.querySelector('[name=answers]').value==='yes',errorsVisible:el.querySelector('[name=errors]').value==='yes'}}
 async function toggleLink(id){try{const l=links.find(x=>x.id===id);await updateDoc(doc(db,'guestLinks',id),{enabled:!l.enabled});await refresh()}catch(err){notify(err.code||err.message,true)}}
 async function saveSettings(id){const l=links.find(x=>x.id===id),box=root.querySelector(`[data-settings="${id}"]`),newSettings=readSettings(box);try{await updateDoc(doc(db,'guestLinks',id),newSettings);Object.assign(l,newSettings);for(const a of attempts.filter(a=>a.shareId===id&&a.status==='submitted'))await gradeAttempt(a.id,true);notify('Настройки сохранены и применены к опубликованным результатам');await refresh()}catch(err){console.error(err);notify(err.code||err.message,true)}}
