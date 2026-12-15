@@ -409,7 +409,7 @@ service cloud.firestore {
         && request.resource.data.teacherId == resource.data.teacherId
         && request.resource.data.testId == resource.data.testId
         && request.resource.data.questions == resource.data.questions;
-      allow delete: if false;
+      allow delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
     }
 
     match /guestAttempts/{attemptId} {
@@ -445,7 +445,7 @@ service cloud.firestore {
         && request.resource.data.elapsedSeconds is int
         && request.resource.data.elapsedSeconds >= 0
         && request.resource.data.elapsedSeconds <= 86400;
-      allow delete: if false;
+      allow delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
     }
 
     match /guestFeedback/{attemptId} {
@@ -462,7 +462,7 @@ service cloud.firestore {
         && request.resource.data.teacherId == request.auth.uid
         && request.resource.data.guestUid == resource.data.guestUid
         && request.resource.data.shareId == resource.data.shareId;
-      allow delete: if false;
+      allow delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
     }
 
     match /{document=**} {

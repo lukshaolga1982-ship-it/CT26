@@ -1,6 +1,6 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js';
 import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
-import {getFirestore,doc,collection,query,where,getDoc,getDocs,setDoc,updateDoc,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
+import {getFirestore,doc,collection,query,where,getDoc,getDocs,setDoc,updateDoc,writeBatch,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
 const fa=initializeApp(window.FIREBASE_CONFIG),auth=getAuth(fa),db=getFirestore(fa),root=document.querySelector('#root'),status=document.querySelector('#status');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const norm=x=>String(x??'').trim().toLowerCase().replace(/[’‘`]/g,"'").replace(/\s+/g,' ');const scale={0:0,1:1,2:2,3:3,4:4,5:8,6:12,7:15,8:18,9:21,10:24,11:26,12:28,13:29,14:31,15:32,16:34,17:35,18:36,19:37,20:38,21:39,22:40,23:41,24:42,25:43,26:44,27:45,28:46,29:47,30:48,31:49,32:50,33:51,34:52,35:53,36:54,37:55,38:56,39:57,40:58,41:59,42:60,43:61,44:63,45:64,46:65,47:66,48:68,49:69,50:70,51:72,52:73,53:75,54:77,55:79,56:81,57:84,58:87,59:91,60:95,61:99,62:100};
 function expiryDate(value){if(!value)return null;let d;if(typeof value.toDate==='function')d=value.toDate();else if(typeof value.toMillis==='function')d=new Date(value.toMillis());else d=new Date(value);return Number.isNaN(d.getTime())?null:d}
@@ -18,12 +18,13 @@ root.innerHTML=`<section class="panel"><h1>Гостевые тесты</h1><p cl
 root.querySelector('#createLink').onsubmit=createLink;
 root.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>navigator.clipboard.writeText(new URL(`guest-test.html?id=${b.dataset.copy}`,location.href).href).then(()=>notify('Ссылка скопирована')).catch(err=>notify('Не удалось скопировать ссылку: '+err.message,true)));
 root.querySelectorAll('[data-disable]').forEach(b=>b.onclick=()=>toggleLink(b.dataset.disable));
+root.querySelectorAll('[data-delete-link]').forEach(b=>b.onclick=()=>deleteLink(b.dataset.deleteLink));
 root.querySelectorAll('[data-save-settings]').forEach(b=>b.onclick=()=>saveSettings(b.dataset.saveSettings));
 root.querySelectorAll('[data-open-attempt]').forEach(b=>b.onclick=()=>openAttempt(b.dataset.openAttempt));
 root.querySelectorAll('[data-close-attempt]').forEach(b=>b.onclick=closeAttempt);
 root.querySelectorAll('[data-grade]').forEach(b=>b.onclick=async()=>{const id=b.dataset.grade;b.disabled=true;b.textContent='Проверяем…';const ok=await gradeAttempt(id,false);if(!ok&&b.isConnected){b.disabled=false;b.textContent='Повторить проверку';}});
 }
-function linkCard(l){const url=new URL(`guest-test.html?id=${l.id}`,location.href).href;const d=expiryDate(l.expiresAt);const expired=!!d&&d.getTime()<=Date.now();return `<article class="panel"><div class="row"><strong>${esc(l.title)}</strong><span class="muted">${l.enabled?'Ссылка открыта':'Ссылка закрыта'}${expired?' · Срок истёк':''}</span></div><p class="muted mini">Доступ до: ${esc(expiryLabel(l.expiresAt))}</p><input readonly value="${esc(url)}" aria-label="Ссылка"><div class="row"><button data-copy="${esc(l.id)}">Копировать</button><button data-disable="${esc(l.id)}">${l.enabled?'Закрыть ссылку':'Открыть ссылку'}</button></div><div class="field"><label for="expires-${esc(l.id)}">Изменить срок доступа</label><input id="expires-${esc(l.id)}" type="datetime-local" name="expiresAt" value="${esc(dateTimeLocal(l.expiresAt))}" data-expiry="${esc(l.id)}"><small class="muted">Очистите поле, чтобы убрать ограничение по времени.</small></div><div class="row" data-settings="${esc(l.id)}">${settingsForm(l)}</div><button data-save-settings="${esc(l.id)}">Сохранить настройки и срок доступа</button></article>`}
+function linkCard(l){const url=new URL(`guest-test.html?id=${l.id}`,location.href).href;const d=expiryDate(l.expiresAt);const expired=!!d&&d.getTime()<=Date.now();return `<article class="panel"><div class="row"><strong>${esc(l.title)}</strong><span class="muted">${l.enabled?'Ссылка открыта':'Ссылка закрыта'}${expired?' · Срок истёк':''}</span></div><p class="muted mini">Доступ до: ${esc(expiryLabel(l.expiresAt))}</p><input readonly value="${esc(url)}" aria-label="Ссылка"><div class="row"><button data-copy="${esc(l.id)}">Копировать</button><button data-disable="${esc(l.id)}">${l.enabled?'Закрыть ссылку':'Открыть ссылку'}</button><button type="button" class="warn" data-delete-link="${esc(l.id)}">Удалить ссылку</button></div><div class="field"><label for="expires-${esc(l.id)}">Изменить срок доступа</label><input id="expires-${esc(l.id)}" type="datetime-local" name="expiresAt" value="${esc(dateTimeLocal(l.expiresAt))}" data-expiry="${esc(l.id)}"><small class="muted">Очистите поле, чтобы убрать ограничение по времени.</small></div><div class="row" data-settings="${esc(l.id)}">${settingsForm(l)}</div><button data-save-settings="${esc(l.id)}">Сохранить настройки и срок доступа</button></article>`}
 function attemptCard(a){
   const l=links.find(x=>x.id===a.shareId),f=feedback.get(a.id),submittedAt=a.submittedAt?.toDate?.().toLocaleString('ru-RU')||'Без даты';
   return `<article class="panel guest-attempt-card"><div class="row"><strong>${esc(a.studentName||'Без имени')}</strong><span>${esc(l?.title||'Тест')}</span><span class="muted">${formatDuration(a.elapsedSeconds||0)}</span><strong>${f?'Проверено':'На проверке'}</strong>${f?.testScore!==null&&f?.testScore!==undefined?`<strong>${esc(f.testScore)}/100</strong>`:''}</div><p class="muted mini">${esc(a.group||'')} · ${esc(submittedAt)}</p><div class="row"><button type="button" data-open-attempt="${esc(a.id)}">Открыть работу ученика</button><button type="button" data-grade="${esc(a.id)}">${f?'Пересчитать результат':'Проверить и опубликовать результат'}</button></div></article>`;
@@ -99,6 +100,40 @@ async function createLink(e){
 }
 function readSettings(el){return {scoreVisible:el.querySelector('[name=score]').value==='yes',answersVisible:el.querySelector('[name=answers]').value==='yes',errorsVisible:el.querySelector('[name=errors]').value==='yes'}}
 async function toggleLink(id){try{const l=links.find(x=>x.id===id);await updateDoc(doc(db,'guestLinks',id),{enabled:!l.enabled});await refresh()}catch(err){notify(err.code||err.message,true)}}
+async function deleteLink(id){
+  const link=links.find(x=>x.id===id);
+  if(!link){notify('Ссылка не найдена. Обновите страницу.',true);return;}
+  const related=attempts.filter(a=>a.shareId===id);
+  const workCount=related.length;
+  const message=`Удалить ссылку «${link.title||'Без названия'}»?\n\n`+
+    (workCount?`Также будут безвозвратно удалены ${workCount} ${workCount===1?'работа ученика':'работ(ы) учеников'} и связанные опубликованные результаты.`:'Работ учеников по этой ссылке нет.')+
+    `\n\nСама ссылка перестанет работать. Это действие нельзя отменить.`;
+  if(!window.confirm(message))return;
+  const button=[...root.querySelectorAll('[data-delete-link]')].find(b=>b.dataset.deleteLink===id);
+  if(button){button.disabled=true;button.textContent='Удаляем…';}
+  try{
+    // Delete linked feedback and attempts first, then remove the share link.
+    // Firestore batches are limited to 500 writes; keep a safety margin.
+    const refs=[];
+    for(const attempt of related){
+      if(feedback.has(attempt.id))refs.push(doc(db,'guestFeedback',attempt.id));
+      refs.push(doc(db,'guestAttempts',attempt.id));
+    }
+    refs.push(doc(db,'guestLinks',id));
+    for(let i=0;i<refs.length;i+=450){
+      const batch=writeBatch(db);
+      refs.slice(i,i+450).forEach(ref=>batch.delete(ref));
+      await batch.commit();
+    }
+    activeAttemptId=null;activeKeys={};activeKeyError='';
+    await refresh();
+    notify(`Ссылка удалена${workCount?`. Также удалено работ: ${workCount}`:''}.`);
+  }catch(err){
+    console.error('Удаление гостевой ссылки:',err);
+    notify('Не удалось полностью удалить ссылку: '+(err.code||err.message||'неизвестная ошибка')+'. Проверьте Firestore Rules.',true);
+    try{await refresh()}catch(refreshErr){console.error(refreshErr)}
+  }
+}
 async function saveSettings(id){const l=links.find(x=>x.id===id),box=root.querySelector(`[data-settings="${id}"]`),expiryInput=root.querySelector(`[data-expiry="${id}"]`);try{const newSettings=readSettings(box);const expiresAt=readExpiry({querySelector:selector=>selector==='[name=expiresAt]'?expiryInput:null},true);await updateDoc(doc(db,'guestLinks',id),{...newSettings,expiresAt});Object.assign(l,newSettings,{expiresAt});for(const a of attempts.filter(a=>a.shareId===id&&a.status==='submitted'))await gradeAttempt(a.id,true);notify('Настройки и срок доступа сохранены');await refresh()}catch(err){console.error(err);notify(err.message||err.code||'Не удалось сохранить настройки',true)}}
 async function gradeAttempt(id,silent=false){
   const a=attempts.find(x=>x.id===id);
