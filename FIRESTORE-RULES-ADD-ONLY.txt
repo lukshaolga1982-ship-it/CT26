@@ -1,0 +1,60 @@
+// ДОБАВЬТЕ ЭТИ MATCH ВНУТРЬ существующего match /databases/{database}/documents
+// ПЕРЕД замыкающим catch-all. НЕ заменяйте действующие правила!
+// Зависит от существующей коллекции users с полем role == 'teacher'.
+function guestTeacher() { return request.auth != null &&
+  get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher'; }
+
+match /guestLinks/{linkId} {
+  allow get: if request.auth != null &&
+    (resource.data.enabled == true ||
+     (guestTeacher() && resource.data.teacherId == request.auth.uid) ||
+     (request.auth.token.firebase.sign_in_provider == 'anonymous' &&
+      exists(/databases/$(database)/documents/guestAttempts/$(linkId + '_' + request.auth.uid))));
+  allow list: if guestTeacher() && resource.data.teacherId == request.auth.uid;
+  allow create: if guestTeacher() && request.resource.data.teacherId == request.auth.uid
+    && request.resource.data.questions is list && request.resource.data.questions.size() <= 100
+    && request.resource.data.keys().hasAll(['testId','title','enabled','questions']);
+  allow update: if guestTeacher() && resource.data.teacherId == request.auth.uid
+    && request.resource.data.teacherId == resource.data.teacherId
+    && request.resource.data.testId == resource.data.testId
+    && request.resource.data.questions == resource.data.questions;
+  allow delete: if false;
+}
+match /guestAttempts/{attemptId} {
+  // Разрешаем get отсутствующего документа только по детерминированному ID гостя;
+  // это нужно для проверки, есть ли уже попытка до её создания.
+  allow get: if request.auth != null && (
+    (guestTeacher() && resource.data.teacherId == request.auth.uid) ||
+    (request.auth.token.firebase.sign_in_provider == 'anonymous' &&
+     attemptId.matches('^[a-f0-9]{36}_' + request.auth.uid + '$')));
+  allow list: if guestTeacher() && resource.data.teacherId == request.auth.uid;
+  allow create: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous'
+    && request.resource.data.guestUid == request.auth.uid
+    && attemptId == request.resource.data.shareId + '_' + request.auth.uid
+    && request.resource.data.status == 'started'
+    && request.resource.data.studentName is string
+    && request.resource.data.studentName.size() >= 2
+    && request.resource.data.studentName.size() <= 100
+    && get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.enabled == true
+    && request.resource.data.teacherId == get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.teacherId
+    && request.resource.data.keys().hasOnly(['shareId','teacherId','guestUid','studentName','group','status','createdAt']);
+  allow update: if request.auth != null && request.auth.uid == resource.data.guestUid
+    && request.auth.token.firebase.sign_in_provider == 'anonymous'
+    && resource.data.status == 'started'
+    && request.resource.data.status == 'submitted'
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers','status','submittedAt','elapsedSeconds'])
+    && request.resource.data.answers is map && request.resource.data.answers.size() <= 100
+    && request.resource.data.elapsedSeconds is int
+    && request.resource.data.elapsedSeconds >= 0
+    && request.resource.data.elapsedSeconds <= 86400;
+  allow delete: if false;
+}
+match /guestFeedback/{attemptId} {
+  allow read: if request.auth != null && (
+    (guestTeacher() && resource.data.teacherId == request.auth.uid) ||
+    (request.auth.uid == resource.data.guestUid));
+  allow create, update: if guestTeacher() && request.resource.data.teacherId == request.auth.uid
+    && request.resource.data.guestUid == get(/databases/$(database)/documents/guestAttempts/$(attemptId)).data.guestUid
+    && request.resource.data.shareId == get(/databases/$(database)/documents/guestAttempts/$(attemptId)).data.shareId;
+  allow delete: if false;
+}
