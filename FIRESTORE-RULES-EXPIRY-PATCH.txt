@@ -1,0 +1,19 @@
+ЗАМЕНА БЛОКА allow create В match /guestAttempts/{attemptId}
+
+Замените существующее правило allow create внутри match /guestAttempts/{attemptId} на этот блок:
+
+      allow create: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && request.resource.data.guestUid == request.auth.uid
+        && attemptId == request.resource.data.shareId + '_' + request.auth.uid
+        && request.resource.data.status == 'started'
+        && request.resource.data.studentName is string
+        && request.resource.data.studentName.size() >= 2
+        && request.resource.data.studentName.size() <= 100
+        && get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.enabled == true
+        && (!('expiresAt' in get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data)
+            || get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.expiresAt == null
+            || request.time < get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.expiresAt)
+        && request.resource.data.teacherId == get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.teacherId
+        && request.resource.data.keys().hasOnly(['shareId','teacherId','guestUid','studentName','group','status','createdAt']);
+
+Остальные правила не заменяйте. Это условие блокирует создание новых гостевых попыток после expiresAt, но не мешает ученикам, уже начавшим тест, отправить работу и посмотреть опубликованный результат.
