@@ -1,98 +1,473 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
-    function isTeacher() { return signedIn() && profile().role == 'teacher'; }
-    function isStudent() { return signedIn() && profile().role == 'student' && (!("active" in profile()) || profile().active == true); }
+
+    // ==========================================
+    // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+    // ==========================================
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profile() {
+      return get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data;
+    }
+
+    function isTeacher() {
+      return signedIn() && profile().role == 'teacher';
+    }
+
+    function isStudent() {
+      return signedIn()
+        && profile().role == 'student'
+        && (
+          !("active" in profile())
+          || profile().active == true
+        );
+    }
+
+    // ==========================================
+    // ПОЛЬЗОВАТЕЛИ
+    // ==========================================
+
     match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || (isTeacher() && resource.data.createdBy == request.auth.uid));
-      allow create: if isTeacher() && request.resource.data.role == 'student' && request.resource.data.createdBy == request.auth.uid;
-      allow update: if isTeacher() && resource.data.createdBy == request.auth.uid && request.resource.data.role == resource.data.role;
+
+      allow read: if signedIn() && (
+        request.auth.uid == uid
+        || (
+          isTeacher()
+          && resource.data.createdBy == request.auth.uid
+        )
+      );
+
+      allow create: if isTeacher()
+        && request.resource.data.role == 'student'
+        && request.resource.data.createdBy == request.auth.uid;
+
+      allow update: if isTeacher()
+        && resource.data.createdBy == request.auth.uid
+        && request.resource.data.role == resource.data.role;
+
       allow delete: if false;
     }
+
+    // ==========================================
+    // ГРУППЫ
+    // ==========================================
+
     match /groups/{id} {
-      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
-      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
-      allow read: if isTeacher() && resource.data.teacherId == request.auth.uid;
-      allow read: if isStudent() && resource.data.teacherId == profile().createdBy;
+
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid;
+
+      allow update, delete: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
+
+      allow read: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
+
+      allow read: if isStudent()
+        && resource.data.teacherId == profile().createdBy;
     }
+
+    // ==========================================
+    // ТЕСТЫ
+    // ==========================================
+
     match /tests/{testId} {
-      allow read: if (isStudent() && resource.data.status == 'published' && resource.data.teacherId == profile().createdBy && ((resource.data.audienceMode == 'all') || (resource.data.audienceMode == 'selected' && request.auth.uid in resource.data.allowedStudentIds))) || (isTeacher() && resource.data.teacherId == request.auth.uid);
-      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
-      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
-      match /questions/{questionId} { allow read, write: if isTeacher(); }
-    }
-    match /answerKeys/{testId} { allow read, write: if isTeacher(); }
-    match /invites/{id} { allow read, write: if isTeacher(); }
-    match /assignments/{id} {
-      allow read: if isTeacher() && resource.data.teacherId == request.auth.uid
-                  || isStudent() && (request.auth.uid in resource.data.studentIds || profile().groupId in resource.data.groupIds);
-      allow write: if isTeacher();
-    }
-    match /attempts/{id} {
-      allow read: if signedIn() && (resource.data.studentId == request.auth.uid
-                  || isTeacher() && resource.data.teacherId == request.auth.uid);
-      allow create: if isStudent() && request.resource.data.studentId == request.auth.uid
-                    && request.resource.data.teacherId == profile().createdBy
-                    && request.resource.data.status == 'in-progress';
-      allow update: if isStudent() && resource.data.studentId == request.auth.uid
-                    && resource.data.status in ['in-progress', 'returned']
-                    && request.resource.data.studentId == resource.data.studentId
-                    && request.resource.data.teacherId == resource.data.teacherId
-                    && request.resource.data.status in ['in-progress', 'scored'];
-      allow update: if isTeacher() && resource.data.teacherId == request.auth.uid;
-      allow delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
-      match /answers/{questionId} {
-        allow read: if signedIn() && (get(/databases/$(database)/documents/attempts/$(id)).data.studentId == request.auth.uid || isTeacher());
-        allow write: if isStudent() && get(/databases/$(database)/documents/attempts/$(id)).data.studentId == request.auth.uid
-                     && get(/databases/$(database)/documents/attempts/$(id)).data.status == 'in-progress';
+
+      allow read: if
+        (
+          isTeacher()
+          && resource.data.teacherId == request.auth.uid
+        )
+        ||
+        (
+          isStudent()
+          && resource.data.status == 'published'
+          && resource.data.teacherId == profile().createdBy
+          && (
+            resource.data.audienceMode == 'all'
+            ||
+            (
+              'allowedStudentIds' in resource.data
+              && request.auth.uid in resource.data.allowedStudentIds
+            )
+          )
+        );
+
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid;
+
+      allow update, delete: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
+
+      match /questions/{questionId} {
+        allow read, write: if isTeacher();
       }
     }
+
+    // ==========================================
+    // КЛЮЧИ ОТВЕТОВ
+    // ==========================================
+
+    match /answerKeys/{testId} {
+      allow read, write: if isTeacher();
+    }
+
+    // ==========================================
+    // ПРИГЛАШЕНИЯ
+    // ==========================================
+
+    match /invites/{id} {
+      allow read, write: if isTeacher();
+    }
+
+    // ==========================================
+    // НАЗНАЧЕНИЯ ТЕСТОВ
+    // ==========================================
+
+    match /assignments/{id} {
+
+      allow read: if
+        (
+          isTeacher()
+          && resource.data.teacherId == request.auth.uid
+        )
+        ||
+        (
+          isStudent()
+          && (
+            request.auth.uid in resource.data.studentIds
+            || profile().groupId in resource.data.groupIds
+          )
+        );
+
+      allow write: if isTeacher();
+    }
+
+    // ==========================================
+    // ПОПЫТКИ И РЕЗУЛЬТАТЫ ТЕСТИРОВАНИЯ
+    // ==========================================
+
+    match /attempts/{id} {
+
+      allow read: if signedIn()
+        && (
+          resource.data.studentId == request.auth.uid
+          ||
+          (
+            isTeacher()
+            && resource.data.teacherId == request.auth.uid
+          )
+        );
+
+      allow create: if isStudent()
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.teacherId == profile().createdBy
+        && request.resource.data.status == 'in-progress';
+
+      allow update: if isStudent()
+        && resource.data.studentId == request.auth.uid
+        && resource.data.status in ['in-progress', 'returned']
+        && request.resource.data.studentId == resource.data.studentId
+        && request.resource.data.teacherId == resource.data.teacherId
+        && request.resource.data.status in ['in-progress', 'scored'];
+
+      allow update: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
+
+      allow delete: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
+
+      match /answers/{questionId} {
+
+        allow read: if signedIn()
+          && (
+            get(
+              /databases/$(database)/documents/attempts/$(id)
+            ).data.studentId == request.auth.uid
+            || isTeacher()
+          );
+
+        allow write: if isStudent()
+          && get(
+            /databases/$(database)/documents/attempts/$(id)
+          ).data.studentId == request.auth.uid
+          && get(
+            /databases/$(database)/documents/attempts/$(id)
+          ).data.status == 'in-progress';
+      }
+    }
+
+    // ==========================================
+    // СПРАВОЧНИКИ
+    // ==========================================
+
     match /libraryBooks/{id} {
-      allow read: if isTeacher() && resource.data.teacherId == request.auth.uid
-        || isStudent() && resource.data.teacherId == profile().createdBy;
-      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
-      allow update, delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
+
+      allow read: if
+        (
+          isTeacher()
+          && resource.data.teacherId == request.auth.uid
+        )
+        ||
+        (
+          isStudent()
+          && resource.data.teacherId == profile().createdBy
+        );
+
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid;
+
+      allow update, delete: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
     }
+
+    // ==========================================
+    // НАЗНАЧЕНИЯ ПОВТОРЕНИЯ
+    // ==========================================
+
     match /libraryReviews/{id} {
-      allow read: if isTeacher() && resource.data.teacherId == request.auth.uid
-        || isStudent() && resource.data.teacherId == profile().createdBy;
-      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid;
-      allow delete: if isTeacher() && resource.data.teacherId == request.auth.uid;
-      allow update: if isTeacher() && resource.data.teacherId == request.auth.uid
-        || isStudent() && resource.data.teacherId == profile().createdBy
-           && (resource.data.allStudents == true
-             || request.auth.uid in resource.data.studentIds
-             || profile().groupId in resource.data.groupIds)
-           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['doneBy'])
-           && request.resource.data.doneBy.diff(resource.data.doneBy).affectedKeys().hasOnly([request.auth.uid])
-           && request.resource.data.doneBy[request.auth.uid] == true;
+
+      allow read: if
+        (
+          isTeacher()
+          && resource.data.teacherId == request.auth.uid
+        )
+        ||
+        (
+          isStudent()
+          && resource.data.teacherId == profile().createdBy
+        );
+
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid;
+
+      allow delete: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
+
+      allow update: if
+        (
+          isTeacher()
+          && resource.data.teacherId == request.auth.uid
+        )
+        ||
+        (
+          isStudent()
+          && resource.data.teacherId == profile().createdBy
+          && (
+            resource.data.allStudents == true
+            || request.auth.uid in resource.data.studentIds
+            || profile().groupId in resource.data.groupIds
+          )
+          && request.resource.data.diff(resource.data)
+            .affectedKeys().hasOnly(['doneBy'])
+          && request.resource.data.doneBy.diff(resource.data.doneBy)
+            .affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.doneBy[request.auth.uid] == true
+        );
     }
+
+    // ==========================================
+    // СООБЩЕНИЯ
+    // ==========================================
+
     match /messages/{id} {
-      allow read: if signedIn() && (
-        (isTeacher() && resource.data.teacherId == request.auth.uid) ||
-        (isStudent() && resource.data.studentId == request.auth.uid)
-      );
+
+      allow read: if signedIn()
+        && (
+          (
+            isTeacher()
+            && resource.data.teacherId == request.auth.uid
+          )
+          ||
+          (
+            isStudent()
+            && resource.data.studentId == request.auth.uid
+          )
+        );
+
       allow create: if signedIn()
         && request.resource.data.senderId == request.auth.uid
         && request.resource.data.text is string
         && request.resource.data.text.size() > 0
         && request.resource.data.text.size() <= 3000
         && (
-          (isTeacher() && request.resource.data.teacherId == request.auth.uid
-            && get(/databases/$(database)/documents/users/$(request.resource.data.studentId)).data.createdBy == request.auth.uid) ||
-          (isStudent() && request.resource.data.studentId == request.auth.uid
-            && request.resource.data.teacherId == profile().createdBy)
+          (
+            isTeacher()
+            && request.resource.data.teacherId == request.auth.uid
+            && get(
+              /databases/$(database)/documents/users/$(request.resource.data.studentId)
+            ).data.createdBy == request.auth.uid
+          )
+          ||
+          (
+            isStudent()
+            && request.resource.data.studentId == request.auth.uid
+            && request.resource.data.teacherId == profile().createdBy
+          )
         );
+
       allow update: if signedIn()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByTeacher', 'readByStudent'])
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            'readByTeacher',
+            'readByStudent'
+          ])
         && (
-          (isTeacher() && resource.data.teacherId == request.auth.uid) ||
-          (isStudent() && resource.data.studentId == request.auth.uid)
+          (
+            isTeacher()
+            && resource.data.teacherId == request.auth.uid
+          )
+          ||
+          (
+            isStudent()
+            && resource.data.studentId == request.auth.uid
+          )
         );
+
       allow delete: if false;
     }
-    match /{document=**} { allow read, write: if false; }
+
+    // ==========================================
+    // ВНЕШНИЕ РЕЗУЛЬТАТЫ РТ / ЦТ / ЦЭ
+    // ==========================================
+
+    match /externalResults/{id} {
+
+      // Просмотр и удаление только учителем
+      allow read, delete: if isTeacher()
+        && resource.data.teacherId == request.auth.uid;
+
+      // Добавление результата
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+
+        // Ученик должен принадлежать этому учителю
+        && request.resource.data.studentId is string
+        && get(
+          /databases/$(database)/documents/users/$(request.resource.data.studentId)
+        ).data.createdBy == request.auth.uid
+
+        // Баллы от 0 до 100
+        && request.resource.data.testScore is int
+        && request.resource.data.testScore >= 0
+        && request.resource.data.testScore <= 100
+
+        // Допустимые типы тестирования
+        && request.resource.data.examType in ['РТ', 'ЦТ', 'ЦЭ']
+
+        // Дата проведения
+        && request.resource.data.examDate is string;
+
+      // Редактирование результата
+      allow update: if isTeacher()
+        && resource.data.teacherId == request.auth.uid
+        && request.resource.data.teacherId == resource.data.teacherId
+
+        // Проверка принадлежности ученика
+        && request.resource.data.studentId is string
+        && get(
+          /databases/$(database)/documents/users/$(request.resource.data.studentId)
+        ).data.createdBy == request.auth.uid
+
+        // Проверка баллов
+        && request.resource.data.testScore is int
+        && request.resource.data.testScore >= 0
+        && request.resource.data.testScore <= 100
+
+        // Тип тестирования
+        && request.resource.data.examType in ['РТ', 'ЦТ', 'ЦЭ']
+
+        // Дата
+        && request.resource.data.examDate is string;
+    }
+
+    // ==========================================
+    // ГОСТЕВОЕ ТЕСТИРОВАНИЕ ПО ССЫЛКЕ
+    // ==========================================
+
+    // Guest tests: public share links, anonymous attempts and teacher-controlled feedback.
+    match /guestLinks/{linkId} {
+      allow get: if request.auth != null && (
+        (request.auth.token.firebase.sign_in_provider == 'anonymous' && resource.data.enabled == true) ||
+        (isTeacher() && resource.data.teacherId == request.auth.uid) ||
+        (request.auth.token.firebase.sign_in_provider == 'anonymous' &&
+          exists(/databases/$(database)/documents/guestAttempts/$(linkId + '_' + request.auth.uid)))
+      );
+      allow list: if isTeacher() && resource.data.teacherId == request.auth.uid;
+      allow create: if isTeacher() && request.resource.data.teacherId == request.auth.uid
+        && request.resource.data.questions is list
+        && request.resource.data.questions.size() <= 100
+        && request.resource.data.keys().hasAll(['testId','title','enabled','questions']);
+      allow update: if isTeacher() && resource.data.teacherId == request.auth.uid
+        && request.resource.data.teacherId == resource.data.teacherId
+        && request.resource.data.testId == resource.data.testId
+        && request.resource.data.questions == resource.data.questions;
+      allow delete: if false;
+    }
+
+    match /guestAttempts/{attemptId} {
+      // The share ID is a UUID (36 chars including hyphens) followed by the anonymous UID.
+      allow get: if request.auth != null && (
+        (isTeacher() && resource.data.teacherId == request.auth.uid) ||
+        (request.auth.token.firebase.sign_in_provider == 'anonymous' &&
+          attemptId.matches('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_' + request.auth.uid + '$'))
+      );
+      allow list: if isTeacher() && resource.data.teacherId == request.auth.uid;
+      allow create: if request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && request.resource.data.guestUid == request.auth.uid
+        && attemptId == request.resource.data.shareId + '_' + request.auth.uid
+        && request.resource.data.status == 'started'
+        && request.resource.data.studentName is string
+        && request.resource.data.studentName.size() >= 2
+        && request.resource.data.studentName.size() <= 100
+        && get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.enabled == true
+        && (!('expiresAt' in get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data)
+          || get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.expiresAt == null
+          || request.time < get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.expiresAt)
+        && request.resource.data.teacherId == get(/databases/$(database)/documents/guestLinks/$(request.resource.data.shareId)).data.teacherId
+        && request.resource.data.keys().hasOnly(['shareId','teacherId','guestUid','studentName','group','status','createdAt']);
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.guestUid
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && resource.data.status == 'started'
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers','status','submittedAt','elapsedSeconds'])
+        && request.resource.data.answers is map
+        && request.resource.data.answers.size() <= 100
+        && request.resource.data.elapsedSeconds is int
+        && request.resource.data.elapsedSeconds >= 0
+        && request.resource.data.elapsedSeconds <= 86400;
+      allow delete: if false;
+    }
+
+    match /guestFeedback/{attemptId} {
+      allow read: if request.auth != null && (
+        (isTeacher() && resource.data.teacherId == request.auth.uid) ||
+        request.auth.uid == resource.data.guestUid
+      );
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+        && request.resource.data.guestUid == get(/databases/$(database)/documents/guestAttempts/$(attemptId)).data.guestUid
+        && request.resource.data.shareId == get(/databases/$(database)/documents/guestAttempts/$(attemptId)).data.shareId;
+      allow update: if isTeacher()
+        && resource.data.teacherId == request.auth.uid
+        && request.resource.data.teacherId == request.auth.uid
+        && request.resource.data.guestUid == resource.data.guestUid
+        && request.resource.data.shareId == resource.data.shareId;
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
   }
 }
